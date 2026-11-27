@@ -233,6 +233,8 @@ public final class VideoDetailFragment
     @Nullable
     private PlayerService playerService;
     private Player player;
+    @Nullable
+    private String automaticallyOpenedLearningUrl;
     private final PlayerHolder playerHolder = PlayerHolder.getInstance();
 
     /*//////////////////////////////////////////////////////////////////////////
@@ -542,6 +544,13 @@ public final class VideoDetailFragment
                             public void pause() {
                                 if (player != null && !player.exoPlayerIsNull()) {
                                     player.getExoPlayer().pause();
+                                }
+                            }
+
+                            @Override
+                            public void showSeekFeedback(final long deltaMs) {
+                                if (player != null) {
+                                    player.showAiSeekFeedback(deltaMs);
                                 }
                             }
 
@@ -1884,6 +1893,7 @@ public final class VideoDetailFragment
                     animate(binding.positionView, true, 100);
                     animate(binding.detailPositionView, true, 100);
                 }
+                openAiLearningIfNeeded();
                 break;
         }
     }
@@ -1898,8 +1908,23 @@ public final class VideoDetailFragment
         }
 
         if (player.getPlayQueue().getItem().getUrl().equals(url)) {
+            openAiLearningIfNeeded();
             updatePlaybackProgress(currentProgress, duration);
         }
+    }
+
+    private void openAiLearningIfNeeded() {
+        if (binding == null || currentInfo == null || player == null
+                || !player.isPlaying() || player.isAiLearningMode()
+                || player.getPlayQueue() == null
+                || player.getPlayQueue().getItem() == null
+                || !Objects.equals(player.getPlayQueue().getItem().getUrl(),
+                currentInfo.getUrl())
+                || Objects.equals(automaticallyOpenedLearningUrl, currentInfo.getUrl())) {
+            return;
+        }
+        automaticallyOpenedLearningUrl = currentInfo.getUrl();
+        binding.detailControlsAiLearning.performClick();
     }
 
     @Override

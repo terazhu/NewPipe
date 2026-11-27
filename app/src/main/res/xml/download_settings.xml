@@ -72,7 +72,7 @@
         app:iconSpaceReserved="false" />
 
     <SwitchPreferenceCompat
-        android:defaultValue="true"
+        android:defaultValue="false"
         android:key="@string/downloads_queue_limit"
         android:summary="@string/enable_queue_limit_desc"
         android:title="@string/enable_queue_limit"

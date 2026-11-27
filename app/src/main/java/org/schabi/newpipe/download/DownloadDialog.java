@@ -262,6 +262,15 @@ public class DownloadDialog extends DialogFragment
             channel = getString(R.string.offline_unknown_channel);
         }
 
+        if (fallback != null) {
+            try {
+                return fallback.createSubdirectory(channel, tag);
+            } catch (final IOException e) {
+                Log.e(TAG, "Unable to create channel folder under selected storage", e);
+                return fallback;
+            }
+        }
+
         try {
             return new StoredDirectoryHelper(
                     context,
@@ -563,11 +572,26 @@ public class DownloadDialog extends DialogFragment
                     StoredDirectoryHelper.PERMISSION_FLAGS);
         }
 
-        PreferenceManager.getDefaultSharedPreferences(context).edit().putString(key,
-                uri.toString()).apply();
-
         try {
-            final StoredDirectoryHelper mainStorage = new StoredDirectoryHelper(context, uri, tag);
+            final StoredDirectoryHelper selectedStorage =
+                    new StoredDirectoryHelper(context, uri, tag);
+            final String mediaDirectory = DownloadManager.TAG_AUDIO.equals(tag)
+                    ? Environment.DIRECTORY_MUSIC : Environment.DIRECTORY_MOVIES;
+            final StoredDirectoryHelper mainStorage =
+                    createChannelStorage(mediaDirectory, tag, selectedStorage);
+            final SharedPreferences preferences =
+                    PreferenceManager.getDefaultSharedPreferences(context);
+            final SharedPreferences.Editor editor = preferences.edit().putString(key,
+                    uri.toString());
+            // TubeCache uses one offline library for video and audio downloads. Reuse the first
+            // approved folder for the other type so the system picker is not shown again.
+            final String otherKey = key.equals(getString(R.string.download_path_video_key))
+                    ? getString(R.string.download_path_audio_key)
+                    : getString(R.string.download_path_video_key);
+            if (preferences.getString(otherKey, null) == null) {
+                editor.putString(otherKey, uri.toString());
+            }
+            editor.apply();
             checkSelectedDownload(mainStorage, mainStorage.findFile(filenameTmp),
                     filenameTmp, mimeTmp);
         } catch (final IOException e) {

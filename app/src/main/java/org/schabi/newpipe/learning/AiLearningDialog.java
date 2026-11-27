@@ -3,17 +3,21 @@ package org.schabi.newpipe.learning;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ComponentCallbacks;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.graphics.DashPathEffect;
+import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Layout;
-import android.text.Spannable;
 import android.text.SpannableStringBuilder;
-import android.text.style.UnderlineSpan;
 import android.view.ActionMode;
 import android.view.GestureDetector;
 import android.view.Gravity;
@@ -28,6 +32,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -67,6 +72,9 @@ public final class AiLearningDialog {
         default void pause() {
         }
 
+        default void showSeekFeedback(final long deltaMs) {
+        }
+
         default void setLearningMode(final boolean enabled) {
         }
     }
@@ -97,6 +105,7 @@ public final class AiLearningDialog {
         private TextView subtitleText;
         private ScrollView answerScroll;
         private View conversation;
+        private Button conversationToggle;
         private TextView answer;
         private ProgressBar progress;
         private EditText question;
@@ -105,12 +114,24 @@ public final class AiLearningDialog {
         private boolean requesting;
         private boolean captionTouchActive;
         private boolean textSelectionActive;
-        private UnderlineSpan activeUnderline;
         private View keyboardResizeView;
         private Runnable keyboardResizeUpdater;
         private ViewTreeObserver.OnGlobalLayoutListener keyboardLayoutListener;
         private Window dialogWindow;
         private int expandedWorkspaceHeight;
+        private boolean hiddenForLandscape;
+        private int subtitleDragStartY;
+        private long subtitleDragAnchorMs;
+        private final ComponentCallbacks orientationCallbacks = new ComponentCallbacks() {
+            @Override
+            public void onConfigurationChanged(@NonNull final Configuration configuration) {
+                handler.post(() -> updateForOrientation(configuration.orientation));
+            }
+
+            @Override
+            public void onLowMemory() {
+            }
+        };
 
         private Session(final Context context, final String title,
                         final SubtitleRepository.CachedSubtitle subtitle,
@@ -125,10 +146,13 @@ public final class AiLearningDialog {
         private void show() {
             final LinearLayout root = new LinearLayout(context);
             root.setOrientation(LinearLayout.VERTICAL);
-            root.setPadding(dp(12), dp(6), dp(12), dp(8));
+            root.setPadding(dp(8), dp(4), dp(8), dp(6));
+            root.setBackgroundColor(0xFF424242);
             root.addView(buildHeader());
             root.addView(buildSubtitles(), new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            root.addView(buildConversationDivider());
+            root.addView(buildConversationToggle());
             conversation = buildConversation();
             conversation.setVisibility(View.GONE);
             root.addView(conversation, new LinearLayout.LayoutParams(
@@ -143,25 +167,78 @@ public final class AiLearningDialog {
             dialog.setOnDismissListener(ignored -> {
                 handler.removeCallbacks(captionUpdater);
                 removeKeyboardResizeListener();
+                context.unregisterComponentCallbacks(orientationCallbacks);
                 playback.setLearningMode(false);
             });
+            context.registerComponentCallbacks(orientationCallbacks);
             playback.setLearningMode(true);
             dialog.show();
             final Window window = dialog.getWindow();
             if (window != null) {
                 window.setGravity(Gravity.BOTTOM);
+                window.setBackgroundDrawable(new ColorDrawable(0xFF424242));
+                window.getDecorView().setPadding(0, 0, 0, 0);
                 window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
                 window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
                 window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-                final int workspaceHeight = Math.round(
-                        context.getResources().getDisplayMetrics().heightPixels * 0.72f);
+                final int workspaceHeight = Math.min(
+                        context.getResources().getDisplayMetrics().heightPixels,
+                        Math.round(context.getResources().getDisplayMetrics().heightPixels * 0.72f)
+                                + dp(12));
                 dialogWindow = window;
                 expandedWorkspaceHeight = workspaceHeight;
                 window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
                         workspaceHeight);
                 installKeyboardResize(window, workspaceHeight);
             }
+            updateForOrientation(context.getResources().getConfiguration().orientation);
             handler.post(captionUpdater);
+        }
+
+        private View buildConversationDivider() {
+            final View divider = new View(context);
+            divider.setBackgroundColor(0xFF90A4AE);
+            final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(2));
+            params.setMargins(dp(4), dp(4), dp(4), dp(2));
+            divider.setLayoutParams(params);
+            return divider;
+        }
+
+        private View buildConversationToggle() {
+            conversationToggle = compactButton("展开 AI 对话");
+            conversationToggle.setContentDescription("展开 AI 对话");
+            conversationToggle.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            conversationToggle.setOnClickListener(v ->
+                    setConversationExpanded(conversation.getVisibility() != View.VISIBLE));
+            return conversationToggle;
+        }
+
+        private void setConversationExpanded(final boolean expanded) {
+            conversation.setVisibility(expanded ? View.VISIBLE : View.GONE);
+            conversationToggle.setText(expanded ? "收起 AI 对话" : "展开 AI 对话");
+            conversationToggle.setContentDescription(
+                    expanded ? "收起 AI 对话" : "展开 AI 对话");
+        }
+
+        private void updateForOrientation(final int orientation) {
+            if (dialog == null) {
+                return;
+            }
+            if (orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                if (dialog.isShowing()) {
+                    hiddenForLandscape = true;
+                    dialog.hide();
+                }
+            } else if (hiddenForLandscape) {
+                hiddenForLandscape = false;
+                dialog.show();
+                final Window window = dialog.getWindow();
+                if (window != null) {
+                    window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                            expandedWorkspaceHeight);
+                }
+            }
         }
 
         private void installKeyboardResize(final Window window,
@@ -230,7 +307,7 @@ public final class AiLearningDialog {
         }
 
         private View buildSubtitles() {
-            subtitleScroll = new ScrollView(context);
+            subtitleScroll = new SubtitleScrollView(context);
             subtitleScroll.setFillViewport(true);
             subtitleText = new SelectableSubtitleTextView(context);
             final SpannableStringBuilder text = new SpannableStringBuilder();
@@ -259,7 +336,93 @@ public final class AiLearningDialog {
             installSubtitleSelection(subtitleText);
             subtitleScroll.addView(subtitleText, new ScrollView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            return subtitleScroll;
+            subtitleScroll.addOnLayoutChangeListener((view, left, top, right, bottom,
+                                                       oldLeft, oldTop, oldRight, oldBottom) -> {
+                final int guidePadding = Math.max(dp(5), view.getHeight() / 2);
+                if (subtitleText.getPaddingTop() != guidePadding) {
+                    subtitleText.setPadding(dp(8), guidePadding, dp(8), guidePadding);
+                }
+            });
+
+            final FrameLayout container = new FrameLayout(context);
+            final FrameLayout.LayoutParams guideParams = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(2), Gravity.CENTER_VERTICAL);
+            guideParams.setMarginStart(dp(8));
+            guideParams.setMarginEnd(dp(8));
+            container.addView(new DashedGuideView(context), guideParams);
+            container.addView(subtitleScroll, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            return container;
+        }
+
+        private void handleSubtitleTouch(final MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    subtitleDragStartY = subtitleScroll.getScrollY();
+                    final int anchorCue = activeCue >= 0 ? activeCue : cueAtGuideLine();
+                    subtitleDragAnchorMs = anchorCue >= 0
+                            ? captionRanges.get(anchorCue).startMs
+                            : playback.getPositionMs();
+                    captionTouchActive = true;
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    subtitleScroll.post(this::showSubtitleDragFeedback);
+                    break;
+                case MotionEvent.ACTION_UP:
+                    subtitleScroll.post(this::finishSubtitleScrubbing);
+                    break;
+                case MotionEvent.ACTION_CANCEL:
+                    finishSubtitleTouch();
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        private void showSubtitleDragFeedback() {
+            if (textSelectionActive
+                    || Math.abs(subtitleScroll.getScrollY() - subtitleDragStartY) <= dp(4)) {
+                return;
+            }
+            final int cueIndex = cueAtGuideLine();
+            if (cueIndex >= 0) {
+                playback.showSeekFeedback(
+                        captionRanges.get(cueIndex).startMs - subtitleDragAnchorMs);
+            }
+        }
+
+        private void finishSubtitleScrubbing() {
+            if (!textSelectionActive
+                    && Math.abs(subtitleScroll.getScrollY() - subtitleDragStartY) > dp(4)) {
+                final int cueIndex = cueAtGuideLine();
+                if (cueIndex >= 0) {
+                    final long target = captionRanges.get(cueIndex).startMs;
+                    playback.showSeekFeedback(target - subtitleDragAnchorMs);
+                    playback.seekTo(target);
+                    activeCue = cueIndex;
+                }
+            }
+            finishSubtitleTouch();
+        }
+
+        private void finishSubtitleTouch() {
+            handler.postDelayed(() -> {
+                if (!textSelectionActive) {
+                    captionTouchActive = false;
+                }
+            }, 500);
+        }
+
+        private int cueAtGuideLine() {
+            final Layout layout = subtitleText.getLayout();
+            if (layout == null) {
+                return -1;
+            }
+            final int guideY = Math.max(0, subtitleScroll.getScrollY()
+                    + subtitleScroll.getHeight() / 2 - subtitleText.getTotalPaddingTop() - 1);
+            final int line = layout.getLineForVertical(
+                    Math.min(guideY, Math.max(0, layout.getHeight() - 1)));
+            return findCueAtOffset(layout.getLineStart(line));
         }
 
         private View buildConversation() {
@@ -416,16 +579,24 @@ public final class AiLearningDialog {
                             @Override
                             public boolean onSingleTapConfirmed(
                                     @NonNull final MotionEvent event) {
-                                final int cueIndex = findCueAtOffset(
-                                        textOffsetAt(SelectableSubtitleTextView.this, event));
-                                if (cueIndex >= 0) {
+                                final int offset = textOffsetAt(
+                                        SelectableSubtitleTextView.this, event);
+                                final int cueIndex = findCueAtOffset(offset);
+                                if (cueIndex >= 0 && isTimestampOffset(cueIndex, offset)) {
                                     playback.seekTo(captionRanges.get(cueIndex).startMs);
+                                    return true;
                                 }
                                 return false;
                             }
 
                             @Override
                             public boolean onDoubleTap(@NonNull final MotionEvent event) {
+                                final int offset = textOffsetAt(
+                                        SelectableSubtitleTextView.this, event);
+                                final int cueIndex = findCueAtOffset(offset);
+                                if (cueIndex >= 0 && isTimestampOffset(cueIndex, offset)) {
+                                    return true;
+                                }
                                 final String word = wordAt(
                                         SelectableSubtitleTextView.this, event);
                                 if (!word.isEmpty()) {
@@ -531,6 +702,11 @@ public final class AiLearningDialog {
             return result;
         }
 
+        private boolean isTimestampOffset(final int cueIndex, final int offset) {
+            final CaptionRange range = captionRanges.get(cueIndex);
+            return offset >= range.lineStart && offset < range.captionStart;
+        }
+
         private boolean isWordCharacter(final char value) {
             return Character.isLetterOrDigit(value) || value == '\'' || value == '-';
         }
@@ -548,7 +724,11 @@ public final class AiLearningDialog {
         }
 
         private void updateActiveCaption() {
-            if (dialog == null || !dialog.isShowing()) {
+            if (dialog == null) {
+                return;
+            }
+            if (!dialog.isShowing()) {
+                handler.postDelayed(captionUpdater, CAPTION_UPDATE_MS);
                 return;
             }
             if (captionTouchActive || textSelectionActive) {
@@ -558,36 +738,20 @@ public final class AiLearningDialog {
             final int next = findActiveCue(playback.getPositionMs());
             if (next != activeCue && next >= 0) {
                 activeCue = next;
-                updateActiveUnderline();
                 subtitleText.post(() -> {
                     final Layout layout = subtitleText.getLayout();
                     if (layout == null) {
                         return;
                     }
+                    final CaptionRange range = captionRanges.get(activeCue);
                     final int line = layout.getLineForOffset(
-                            captionRanges.get(activeCue).captionStart);
+                            Math.max(range.captionStart, range.captionEnd - 1));
                     subtitleScroll.smoothScrollTo(0, Math.max(0,
-                            layout.getLineTop(line) - subtitleScroll.getHeight() / 2));
+                            layout.getLineBottom(line) + subtitleText.getTotalPaddingTop()
+                                    - subtitleScroll.getHeight() / 2));
                 });
             }
             handler.postDelayed(captionUpdater, CAPTION_UPDATE_MS);
-        }
-
-        private void updateActiveUnderline() {
-            if (!(subtitleText.getText() instanceof Spannable)) {
-                return;
-            }
-            final Spannable text = (Spannable) subtitleText.getText();
-            if (activeUnderline != null) {
-                text.removeSpan(activeUnderline);
-                activeUnderline = null;
-            }
-            if (activeCue >= 0) {
-                final CaptionRange range = captionRanges.get(activeCue);
-                activeUnderline = new UnderlineSpan();
-                text.setSpan(activeUnderline, range.captionStart, range.captionEnd,
-                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
         }
 
         private int findActiveCue(final long positionMs) {
@@ -604,6 +768,43 @@ public final class AiLearningDialog {
                 }
             }
             return result;
+        }
+
+        private final class DashedGuideView extends View {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            private DashedGuideView(final Context viewContext) {
+                super(viewContext);
+                paint.setColor(0xAAFFFFFF);
+                paint.setStrokeWidth(dp(1));
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setPathEffect(new DashPathEffect(
+                        new float[]{dp(6), dp(5)}, 0));
+            }
+
+            @Override
+            protected void onDraw(@NonNull final Canvas canvas) {
+                super.onDraw(canvas);
+                final float middle = getHeight() / 2f;
+                canvas.drawLine(0, middle, getWidth(), middle, paint);
+            }
+        }
+
+        private final class SubtitleScrollView extends ScrollView {
+            private SubtitleScrollView(final Context viewContext) {
+                super(viewContext);
+            }
+
+            @Override
+            public void fling(final int velocityY) {
+                super.fling(0);
+            }
+
+            @Override
+            public boolean dispatchTouchEvent(final MotionEvent event) {
+                handleSubtitleTouch(event);
+                return super.dispatchTouchEvent(event);
+            }
         }
 
         private static final class CaptionRange {
@@ -634,7 +835,7 @@ public final class AiLearningDialog {
             }
             final String selectedModel = ArkAiClient.DEFAULT_MODEL;
             requesting = true;
-            conversation.setVisibility(View.VISIBLE);
+            setConversationExpanded(true);
             progress.setVisibility(View.VISIBLE);
             appendConversation("你", prompt);
             final JSONArray messages = messages(prompt);

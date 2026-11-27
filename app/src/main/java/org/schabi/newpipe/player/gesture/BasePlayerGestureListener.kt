@@ -56,7 +56,6 @@ abstract class BasePlayerGestureListener(
     protected fun onSingleTap() {
         if (player.isAiLearningMode) {
             player.playPause()
-            playerUi.showControls(0)
             return
         }
 

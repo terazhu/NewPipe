@@ -72,12 +72,12 @@ import org.schabi.newpipe.util.image.CoilHelper;
 
 import java.io.File;
 import java.net.URI;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Iterator;
-import java.util.Date;
-import java.util.Locale;
 import java.text.DateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.Locale;
 
 import io.reactivex.rxjava3.android.schedulers.AndroidSchedulers;
 import io.reactivex.rxjava3.core.Observable;
@@ -119,6 +119,9 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
     private RecoverHelper mRecover;
     private final View mView;
     private final ArrayList<Mission> mHidden;
+    private final TextView mDownloadSummary;
+    private final IdentityHashMap<DownloadMission, SpeedSample> mSpeedSamples =
+            new IdentityHashMap<>();
     private Snackbar mSnackbar;
 
     private final CompositeDisposable compositeDisposable = new CompositeDisposable();
@@ -139,6 +142,7 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
         mDeleter = new Deleter(root, mContext, this, mDownloadManager, mIterator, mHandler);
 
         mView = root;
+        mDownloadSummary = root.findViewById(R.id.download_summary);
 
         mHidden = new ArrayList<>();
 
@@ -256,7 +260,6 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
         DownloadMission mission = (DownloadMission) h.item.mission;
         double done = mission.done;
         long length = mission.getLength();
-        long now = System.currentTimeMillis();
         boolean hasError = mission.errCode != ERROR_NOTHING;
 
         // hide on error
@@ -305,54 +308,22 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
             return;
         }
 
-        if (h.lastTimestamp < 0) {
-            h.size.setText(sizeStr);
-            h.lastTimestamp = now;
-            h.lastDone = done;
-            return;
-        }
-
-        long deltaTime = now - h.lastTimestamp;
-        double deltaDone = done - h.lastDone;
-
-        if (h.lastDone > done) {
-            h.lastDone = done;
+        final SpeedSample sample = mSpeedSamples.get(mission);
+        if (sample == null || sample.bytesPerSecond <= 0) {
             h.size.setText(sizeStr);
             return;
         }
 
-        if (deltaDone > 0 && deltaTime > 0) {
-            float speed = (float) ((deltaDone * 1000d) / deltaTime);
-            float averageSpeed = speed;
-
-            if (h.lastSpeedIdx < 0) {
-                Arrays.fill(h.lastSpeed, speed);
-                h.lastSpeedIdx = 0;
-            } else {
-                for (int i = 0; i < h.lastSpeed.length; i++) {
-                    averageSpeed += h.lastSpeed[i];
-                }
-                averageSpeed /= h.lastSpeed.length + 1.0f;
-            }
-
-            String speedStr = Utility.formatSpeed(averageSpeed);
-            String etaStr;
-
-            if (mission.unknownLength) {
-                etaStr = "";
-            } else {
-                long eta = (long) Math.ceil((length - done) / averageSpeed);
-                etaStr = Utility.formatBytes((long) done) + "/" + Utility.stringifySeconds(eta) + "  ";
-            }
-
-            h.size.setText(sizeStr.concat(etaStr).concat(speedStr));
-
-            h.lastTimestamp = now;
-            h.lastDone = done;
-            h.lastSpeed[h.lastSpeedIdx++] = speed;
-
-            if (h.lastSpeedIdx >= h.lastSpeed.length) h.lastSpeedIdx = 0;
-        }
+        final String eta = mission.unknownLength
+                ? UNDEFINED_ETA
+                : Utility.stringifySeconds((long) Math.ceil(
+                        Math.max(0, length - done) / sample.bytesPerSecond));
+        h.size.setText(mContext.getString(
+                R.string.download_progress_detail,
+                Utility.formatBytes((long) done),
+                Utility.formatBytes(length),
+                Utility.formatSpeed(sample.bytesPerSecond),
+                eta));
     }
 
     private void viewWithFileProvider(Mission mission) {
@@ -870,6 +841,7 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
     }
 
     private void updater() {
+        updateSpeedSamples();
         for (ViewHolderItem h : mPendingDownloadsItems) {
             // check if the mission is running first
             if (!((DownloadMission) h.item.mission).running) continue;
@@ -878,6 +850,47 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
         }
 
         HandlerCompat.postDelayed(mHandler, this::updater, UPDATER, 1000);
+    }
+
+    private void updateSpeedSamples() {
+        final long now = System.currentTimeMillis();
+        final java.util.List<DownloadMission> missions =
+                mDownloadManager.getPendingMissionsSnapshot();
+        mSpeedSamples.keySet().retainAll(missions);
+
+        int active = 0;
+        long remainingBytes = 0;
+        float totalSpeed = 0;
+        for (final DownloadMission mission : missions) {
+            if (!mission.running || mission.isFinished() || mission.isPsRunning()) {
+                mSpeedSamples.remove(mission);
+                continue;
+            }
+
+            active++;
+            final SpeedSample sample = mSpeedSamples.computeIfAbsent(
+                    mission, ignored -> new SpeedSample());
+            sample.update(now, mission.done);
+            totalSpeed += sample.bytesPerSecond;
+            if (!mission.unknownLength) {
+                remainingBytes += Math.max(0, mission.getLength() - (long) mission.done);
+            }
+        }
+
+        if (active == 0) {
+            mDownloadSummary.setVisibility(View.GONE);
+            return;
+        }
+
+        final String eta = totalSpeed <= 0
+                ? UNDEFINED_ETA
+                : Utility.stringifySeconds((long) Math.ceil(remainingBytes / totalSpeed));
+        mDownloadSummary.setText(mContext.getString(
+                R.string.downloads_active_summary,
+                active,
+                totalSpeed <= 0 ? UNDEFINED_PROGRESS : Utility.formatSpeed(totalSpeed),
+                eta));
+        mDownloadSummary.setVisibility(View.VISIBLE);
     }
 
     private boolean isNotFinite(double value) {
@@ -910,12 +923,6 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
         MenuItem delete;
         MenuItem source;
         MenuItem checksum;
-
-        long lastTimestamp = -1;
-        double lastDone;
-        int lastSpeedIdx;
-        float[] lastSpeed = new float[3];
-        String estimatedTimeArrival = UNDEFINED_ETA;
 
         ViewHolderItem(View view) {
             super(view);
@@ -1028,9 +1035,34 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
         }
 
         private void resetSpeedMeasure() {
-            estimatedTimeArrival = UNDEFINED_ETA;
-            lastTimestamp = -1;
-            lastSpeedIdx = -1;
+            if (item != null && item.mission instanceof DownloadMission) {
+                mSpeedSamples.remove((DownloadMission) item.mission);
+            }
+        }
+    }
+
+    private static final class SpeedSample {
+        private long lastTimestamp = -1;
+        private double lastDone;
+        private float bytesPerSecond;
+
+        private void update(final long now, final double done) {
+            if (lastTimestamp < 0 || done < lastDone) {
+                lastTimestamp = now;
+                lastDone = done;
+                bytesPerSecond = 0;
+                return;
+            }
+
+            final long elapsed = now - lastTimestamp;
+            if (elapsed < 250) {
+                return;
+            }
+            final float currentSpeed = (float) ((done - lastDone) * 1000d / elapsed);
+            bytesPerSecond = bytesPerSecond <= 0
+                    ? currentSpeed : bytesPerSecond * 0.65f + currentSpeed * 0.35f;
+            lastTimestamp = now;
+            lastDone = done;
         }
     }
 

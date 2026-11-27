@@ -119,7 +119,6 @@ import org.schabi.newpipe.player.ui.PlayerUi;
 import org.schabi.newpipe.player.ui.PlayerUiList;
 import org.schabi.newpipe.player.ui.PopupPlayerUi;
 import org.schabi.newpipe.player.ui.VideoPlayerUi;
-import org.schabi.newpipe.util.DependentPreferenceHelper;
 import org.schabi.newpipe.util.ExtractorHelper;
 import org.schabi.newpipe.util.ListHelper;
 import org.schabi.newpipe.util.NavigationHelper;
@@ -503,7 +502,6 @@ public final class Player implements PlaybackListener, Listener {
             simpleExoPlayer.setPlayWhenReady(playWhenReady);
 
         } else if (intent.getBooleanExtra(RESUME_PLAYBACK, false)
-                && DependentPreferenceHelper.getResumePlaybackEnabled(context)
                 // !samePlayQueue
                 && (playQueue == null || !playQueue.equalStreamsAndIndex(newQueue))
                 && !newQueue.isEmpty()
@@ -1806,9 +1804,16 @@ public final class Player implements PlaybackListener, Listener {
         this.aiLearningMode = aiLearningMode;
         UIs.get(VideoPlayerUi.class).ifPresent(videoPlayerUi -> {
             if (aiLearningMode) {
-                videoPlayerUi.showControls(0);
+                videoPlayerUi.hideControls(0, 0);
+            } else {
+                videoPlayerUi.showControlsThenHide();
             }
         });
+    }
+
+    public void showAiSeekFeedback(final long deltaMs) {
+        UIs.get(VideoPlayerUi.class)
+                .ifPresent(videoPlayerUi -> videoPlayerUi.showAiSeekFeedback(deltaMs));
     }
 
     public void playPrevious() {
@@ -1877,9 +1882,6 @@ public final class Player implements PlaybackListener, Listener {
 
     private void saveStreamProgressState(final long progressMillis) {
         getCurrentStreamInfo().ifPresent(info -> {
-            if (!prefs.getBoolean(context.getString(R.string.enable_watch_history_key), true)) {
-                return;
-            }
             if (DEBUG) {
                 Log.d(TAG, "saveStreamProgressState() called with: progressMillis=" + progressMillis
                         + ", currentMetadata=[" + info.getName() + "]");

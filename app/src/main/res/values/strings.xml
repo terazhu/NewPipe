@@ -618,6 +618,8 @@
     <string name="app_update_available_notification_text">Tap to download %s</string>
     <string name="missions_header_finished">Finished</string>
     <string name="missions_header_pending">Pending</string>
+    <string name="downloads_active_summary">%1$d active · %2$s · ETA %3$s</string>
+    <string name="download_progress_detail">%1$s / %2$s · %3$s · ETA %4$s</string>
     <string name="paused">paused</string>
     <string name="queued">queued</string>
     <string name="post_processing">post-processing</string>

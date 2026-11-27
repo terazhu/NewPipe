@@ -86,6 +86,7 @@ import org.schabi.newpipe.util.external_communication.ShareUtils;
 import org.schabi.newpipe.views.player.PlayerFastSeekOverlay;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -113,6 +114,7 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
 
     protected PlayerBinding binding;
     private final Handler controlsVisibilityHandler = new Handler(Looper.getMainLooper());
+    private final Handler seekFeedbackHandler = new Handler(Looper.getMainLooper());
     @Nullable
     private SurfaceHolderCallback surfaceHolderCallback;
     boolean surfaceIsSetup = false;
@@ -416,6 +418,7 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
     @Override
     public void destroy() {
         super.destroy();
+        seekFeedbackHandler.removeCallbacksAndMessages(null);
         binding.endScreen.setImageDrawable(null);
         deinitPlayerSeekOverlay();
         deinitListeners();
@@ -681,16 +684,23 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
     }
 
     public void showControlsThenHide() {
+        final long hideTime = binding.playbackControlRoot.isInTouchMode()
+                ? DEFAULT_CONTROLS_HIDE_TIME
+                : DPAD_CONTROLS_HIDE_TIME;
+        showControlsThenHide(hideTime);
+    }
+
+    public void showControlsThenHide(final long hideTime) {
         if (DEBUG) {
             Log.d(TAG, "showControlsThenHide() called");
+        }
+        if (player.isAiLearningMode()) {
+            hideControls(0, 0);
+            return;
         }
 
         showOrHideButtons();
         showSystemUIPartially();
-
-        final long hideTime = binding.playbackControlRoot.isInTouchMode()
-                ? DEFAULT_CONTROLS_HIDE_TIME
-                : DPAD_CONTROLS_HIDE_TIME;
 
         showHideShadow(true, DEFAULT_CONTROLS_DURATION);
         animate(binding.playbackControlRoot, true, DEFAULT_CONTROLS_DURATION,
@@ -700,6 +710,10 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
     public void showControls(final long duration) {
         if (DEBUG) {
             Log.d(TAG, "showControls() called");
+        }
+        if (player.isAiLearningMode()) {
+            hideControls(0, 0);
+            return;
         }
         showOrHideButtons();
         showSystemUIPartially();
@@ -722,6 +736,15 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
             animate(binding.playbackControlRoot, false, duration, AnimationType.ALPHA,
                     0, this::hideSystemUIIfNeeded);
         }, delay);
+    }
+
+    public void showAiSeekFeedback(final long deltaMs) {
+        final long seconds = Math.round(deltaMs / 1000d);
+        binding.aiSeekFeedback.setText(String.format(Locale.ROOT, "%+d S", seconds));
+        binding.aiSeekFeedback.setVisibility(View.VISIBLE);
+        seekFeedbackHandler.removeCallbacksAndMessages(null);
+        seekFeedbackHandler.postDelayed(
+                () -> binding.aiSeekFeedback.setVisibility(View.GONE), 1200);
     }
 
     public void showHideShadow(final boolean show, final long duration) {
@@ -846,7 +869,7 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
         binding.getRoot().setKeepScreenOn(true);
 
         if (player.isAiLearningMode()) {
-            showControls(0);
+            hideControls(0, 0);
         }
     }
 
@@ -865,7 +888,11 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
         // Don't let UI elements popup during double tap seeking. This state is entered sometimes
         // during seeking/loading. This if-else check ensures that the controls aren't popping up.
         if (!playerGestureListener.isDoubleTapping()) {
-            showControls(400);
+            if (player.isAiLearningMode()) {
+                hideControls(0, 0);
+            } else {
+                showControls(400);
+            }
             binding.loadingPanel.setVisibility(View.GONE);
 
             animate(binding.playPauseButton, false, 80, AnimationType.SCALE_AND_ALPHA, 0,

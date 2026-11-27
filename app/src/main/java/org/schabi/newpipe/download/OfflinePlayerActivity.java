@@ -8,10 +8,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
@@ -32,6 +35,7 @@ import org.schabi.newpipe.util.ThemeHelper;
 import java.util.List;
 
 public final class OfflinePlayerActivity extends AppCompatActivity {
+    private static final String PLAYBACK_POSITION_PREFERENCES = "offline_playback_positions";
     private static final String EXTRA_URI = "offline_uri";
     private static final String EXTRA_TITLE = "offline_title";
     private static final String EXTRA_SOURCE = "offline_source";
@@ -46,7 +50,10 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
     private PlayerView playerView;
     private View videoTapLayer;
     private View aiButton;
+    private TextView seekFeedback;
+    private final Handler feedbackHandler = new Handler(Looper.getMainLooper());
     private boolean learningMode;
+    private boolean learningOpenedAutomatically;
 
     public static Intent getIntent(@NonNull final Context context,
                                    @NonNull final Uri uri,
@@ -68,11 +75,16 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
         setTitle(title);
         aiButton = findViewById(R.id.offline_ai_learning);
         videoTapLayer = findViewById(R.id.offline_video_tap_layer);
+        seekFeedback = findViewById(R.id.offline_seek_feedback);
         videoTapLayer.setOnClickListener(v -> togglePlaybackFromVideoTap());
         aiButton.setVisibility(View.VISIBLE);
         aiButton.setOnClickListener(v -> openLearning());
         if (savedInstanceState != null) {
             playbackPosition = savedInstanceState.getLong(STATE_POSITION);
+        } else {
+            playbackPosition = getSharedPreferences(
+                    PLAYBACK_POSITION_PREFERENCES, MODE_PRIVATE)
+                    .getLong(playbackPositionKey(), 0);
         }
     }
 
@@ -106,6 +118,10 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
         player.prepare();
         player.seekTo(playbackPosition);
         player.play();
+        if (!learningOpenedAutomatically) {
+            learningOpenedAutomatically = true;
+            playerView.post(this::openLearning);
+        }
     }
 
     private MediaItem buildMediaItem() {
@@ -172,6 +188,11 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
                     }
 
                     @Override
+                    public void showSeekFeedback(final long deltaMs) {
+                        OfflinePlayerActivity.this.showSeekFeedback(deltaMs);
+                    }
+
+                    @Override
                     public void setLearningMode(final boolean enabled) {
                         updateLearningMode(enabled);
                     }
@@ -191,17 +212,30 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
         playerView.setLayoutParams(params);
         videoTapLayer.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                enabled ? Math.round(height * 0.42f) : 0,
+                enabled ? height : 0,
                 Gravity.TOP));
         videoTapLayer.setVisibility(enabled ? View.VISIBLE : View.GONE);
-        playerView.setControllerShowTimeoutMs(enabled ? 0 : 5000);
-        playerView.setControllerHideOnTouch(!enabled);
+        final FrameLayout.LayoutParams feedbackParams =
+                (FrameLayout.LayoutParams) seekFeedback.getLayoutParams();
+        feedbackParams.topMargin = Math.max(0, height / 2 - seekFeedback.getHeight() / 2);
+        seekFeedback.setLayoutParams(feedbackParams);
+        playerView.setUseController(!enabled);
+        playerView.setControllerShowTimeoutMs(5000);
+        playerView.setControllerHideOnTouch(true);
         if (enabled) {
-            playerView.showController();
+            playerView.hideController();
         } else {
             playerView.hideController();
         }
         aiButton.setVisibility(enabled ? View.GONE : View.VISIBLE);
+    }
+
+    private void showSeekFeedback(final long deltaMs) {
+        final long seconds = Math.round(deltaMs / 1000d);
+        seekFeedback.setText(String.format(java.util.Locale.ROOT, "%+d S", seconds));
+        seekFeedback.setVisibility(View.VISIBLE);
+        feedbackHandler.removeCallbacksAndMessages(null);
+        feedbackHandler.postDelayed(() -> seekFeedback.setVisibility(View.GONE), 1200);
     }
 
     private void togglePlaybackFromVideoTap() {
@@ -216,10 +250,33 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
         playerView.showController();
     }
 
+    private String playbackPositionKey() {
+        if (source != null && !source.isEmpty()) {
+            return source;
+        }
+        final String uri = getIntent().getStringExtra(EXTRA_URI);
+        return uri == null ? "" : uri;
+    }
+
+    private void savePlaybackPosition() {
+        final long duration = player == null ? 0 : player.getDuration();
+        final long position = player == null ? playbackPosition : player.getCurrentPosition();
+        final android.content.SharedPreferences.Editor editor = getSharedPreferences(
+                PLAYBACK_POSITION_PREFERENCES, MODE_PRIVATE).edit();
+        if (duration > 0 && position >= duration - 5000) {
+            editor.remove(playbackPositionKey());
+        } else {
+            editor.putLong(playbackPositionKey(), Math.max(0, position));
+        }
+        editor.apply();
+    }
+
     @Override
     protected void onStop() {
+        feedbackHandler.removeCallbacksAndMessages(null);
         if (player != null) {
             playbackPosition = player.getCurrentPosition();
+            savePlaybackPosition();
             player.release();
             player = null;
         }

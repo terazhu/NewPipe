@@ -74,6 +74,34 @@ public class StoredDirectoryHelper {
         }
     }
 
+    private StoredDirectoryHelper(@Nullable final Context context,
+                                  @Nullable final Path ioTree,
+                                  @Nullable final DocumentFile docTree,
+                                  final String tag) {
+        this.context = context;
+        this.ioTree = ioTree;
+        this.docTree = docTree;
+        this.tag = tag;
+    }
+
+    public StoredDirectoryHelper createSubdirectory(@NonNull final String name,
+                                                    final String childTag) throws IOException {
+        if (docTree == null) {
+            final Path child = ioTree.resolve(name);
+            Files.createDirectories(child);
+            return new StoredDirectoryHelper(null, child, null, childTag);
+        }
+
+        DocumentFile child = docTree.findFile(name);
+        if (child == null) {
+            child = docTree.createDirectory(name);
+        }
+        if (child == null || !child.isDirectory()) {
+            throw new IOException("Cannot create download subdirectory: " + name);
+        }
+        return new StoredDirectoryHelper(context, null, child, childTag);
+    }
+
     public StoredFileHelper createFile(final String filename, final String mime) {
         return createFile(filename, mime, false);
     }
@@ -288,7 +316,10 @@ public class StoredDirectoryHelper {
      * Apps & notifications -> NewPipe -> Storage & cache -> Clear access});
      */
     public boolean isInvalidSafStorage() {
-        return docTree != null && docTree.getName() == null;
+        // Some document providers intermittently return a null display name for a valid tree.
+        // Test the actual capability instead, otherwise users are repeatedly asked to reselect
+        // an already authorized download folder.
+        return docTree != null && !docTree.canWrite();
     }
 
     @NonNull

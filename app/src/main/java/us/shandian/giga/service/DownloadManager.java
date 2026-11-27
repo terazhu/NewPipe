@@ -40,6 +40,7 @@ public class DownloadManager {
     public static final String TAG_AUDIO = "audio";
     public static final String TAG_VIDEO = "video";
     private static final String DOWNLOADS_METADATA_FOLDER = "pending_downloads";
+    private static final int MAX_PARALLEL_DOWNLOADS = 3;
 
     private final FinishedMissionStore mFinishedMissionStore;
 
@@ -263,7 +264,8 @@ public class DownloadManager {
                 return;
             }
 
-            boolean start = !mPrefQueueLimit || getRunningMissionsCount() < 1;
+            final int limit = mPrefQueueLimit ? 1 : MAX_PARALLEL_DOWNLOADS;
+            boolean start = getRunningMissionsCount() < limit;
 
             if (canDownloadInCurrentNetwork() && start) {
                 mission.start();
@@ -276,6 +278,13 @@ public class DownloadManager {
         if (!mission.running) {
             mission.start();
         }
+        if (!mPrefQueueLimit) {
+            runMissions();
+        }
+    }
+
+    public boolean runQueuedMissions() {
+        return runMissions();
     }
 
     public void pauseMission(DownloadMission mission) {
@@ -408,6 +417,13 @@ public class DownloadManager {
         return count;
     }
 
+    @NonNull
+    public List<DownloadMission> getPendingMissionsSnapshot() {
+        synchronized (this) {
+            return new ArrayList<>(mMissionsPending);
+        }
+    }
+
     public void pauseAllMissions(boolean force) {
         synchronized (this) {
             for (DownloadMission mission : mMissionsPending) {
@@ -427,10 +443,11 @@ public class DownloadManager {
     public void startAllMissions() {
         synchronized (this) {
             for (DownloadMission mission : mMissionsPending) {
-                if (mission.running || mission.isCorrupt()) continue;
-
-                mission.start();
+                if (!mission.running && !mission.isCorrupt() && !mission.isFinished()) {
+                    mission.setEnqueued(true);
+                }
             }
+            runMissions();
         }
     }
 
@@ -457,24 +474,19 @@ public class DownloadManager {
             if (mMissionsPending.size() < 1) return false;
             if (!canDownloadInCurrentNetwork()) return false;
 
-            if (mPrefQueueLimit) {
-                for (DownloadMission mission : mMissionsPending)
-                    if (!mission.isFinished() && mission.running) return true;
-            }
-
-            boolean flag = false;
+            final int limit = mPrefQueueLimit ? 1 : MAX_PARALLEL_DOWNLOADS;
+            int running = getRunningMissionsCount();
             for (DownloadMission mission : mMissionsPending) {
+                if (running >= limit) break;
                 if (mission.running || !mission.enqueued || mission.isFinished())
                     continue;
 
-                resumeMission(mission);
+                mission.start();
                 if (mission.errCode != ERROR_NOTHING) continue;
-
-                if (mPrefQueueLimit) return true;
-                flag = true;
+                running++;
             }
 
-            return flag;
+            return running > 0;
         }
     }
 
@@ -513,14 +525,18 @@ public class DownloadManager {
         boolean isMetered = mPrefMeteredDownloads && mLastNetworkStatus == NetworkState.MeteredOperating;
 
         synchronized (this) {
+            final int limit = mPrefQueueLimit ? 1 : MAX_PARALLEL_DOWNLOADS;
+            int running = getRunningMissionsCount();
             for (DownloadMission mission : mMissionsPending) {
                 if (mission.isCorrupt() || mission.isPsRunning()) continue;
 
                 if (mission.running && isMetered) {
                     mission.pause();
+                    running--;
                 } else if (!mission.running && !isMetered && mission.enqueued) {
+                    if (running >= limit) break;
                     mission.start();
-                    if (mPrefQueueLimit) break;
+                    running++;
                 }
             }
         }

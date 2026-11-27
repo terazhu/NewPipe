@@ -85,6 +85,7 @@ public class MissionsFragment extends Fragment {
 
             mBinder.addMissionEventListener(mAdapter);
             mBinder.enableNotifications(false);
+            mBinder.getDownloadManager().runQueuedMissions();
 
             updateList();
         }
