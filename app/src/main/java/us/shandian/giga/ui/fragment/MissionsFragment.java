@@ -65,6 +65,8 @@ public class MissionsFragment extends Fragment {
     private Context mContext;
 
     private DownloadManagerBinder mBinder;
+    private boolean mBound;
+    private boolean mListenerRegistered;
     private boolean mForceUpdate;
 
     private DownloadMission unsafeMissionTarget = null;
@@ -74,6 +76,16 @@ public class MissionsFragment extends Fragment {
 
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
+            // The fragment instance survives while its view is replaced (for example when
+            // navigating away from the main screen and back), so ignore late callbacks.
+            if (getView() == null || mAdapter != null) {
+                if (mBound) {
+                    mContext.unbindService(mConnection);
+                    mBound = false;
+                }
+                return;
+            }
+
             mBinder = (DownloadManagerBinder) binder;
             mBinder.clearDownloadNotifications();
 
@@ -83,7 +95,7 @@ public class MissionsFragment extends Fragment {
 
             setAdapterButtons();
 
-            mBinder.addMissionEventListener(mAdapter);
+            registerListener();
             mBinder.enableNotifications(false);
             mBinder.getDownloadManager().runQueuedMissions();
 
@@ -105,9 +117,6 @@ public class MissionsFragment extends Fragment {
         mPrefs = PreferenceManager.getDefaultSharedPreferences(requireActivity());
         mLinear = mPrefs.getBoolean("linear", false);
 
-        // Bind the service
-        mContext.bindService(new Intent(mContext, DownloadManagerService.class), mConnection, Context.BIND_AUTO_CREATE);
-
         // Views
         mEmpty = v.findViewById(R.id.list_empty_view);
         mList = v.findViewById(R.id.mission_recycler);
@@ -128,6 +137,10 @@ public class MissionsFragment extends Fragment {
             }
         });
         mLinearManager = new LinearLayoutManager(getActivity());
+
+        // Bind the service for this view
+        mBound = mContext.bindService(new Intent(mContext, DownloadManagerService.class),
+                mConnection, Context.BIND_AUTO_CREATE);
 
         setHasOptionsMenu(true);
 
@@ -161,17 +174,51 @@ public class MissionsFragment extends Fragment {
 
 
     @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        releaseService();
+        mList = null;
+        mEmpty = null;
+        mSwitch = null;
+        mClear = null;
+        mStart = null;
+        mPause = null;
+    }
+
+    @Override
     public void onDestroy() {
         super.onDestroy();
-        if (mBinder == null || mAdapter == null) return;
+        releaseService();
+    }
 
-        mBinder.removeMissionEventListener(mAdapter);
-        mBinder.enableNotifications(true);
-        mContext.unbindService(mConnection);
-        mAdapter.onDestroy();
-
-        mBinder = null;
+    private void releaseService() {
+        if (mBinder != null) {
+            unregisterListener();
+            mBinder.enableNotifications(true);
+        }
+        if (mBound) {
+            mContext.unbindService(mConnection);
+            mBound = false;
+        }
+        if (mAdapter != null) {
+            mAdapter.onDestroy();
+        }
         mAdapter = null;
+        mBinder = null;
+    }
+
+    private void registerListener() {
+        if (mAdapter != null && mBinder != null && !mListenerRegistered) {
+            mBinder.addMissionEventListener(mAdapter);
+            mListenerRegistered = true;
+        }
+    }
+
+    private void unregisterListener() {
+        if (mAdapter != null && mBinder != null && mListenerRegistered) {
+            mBinder.removeMissionEventListener(mAdapter);
+            mListenerRegistered = false;
+        }
     }
 
     @Override
@@ -300,7 +347,7 @@ public class MissionsFragment extends Fragment {
             mForceUpdate = false;
             mAdapter.forceUpdate();
 
-            mBinder.addMissionEventListener(mAdapter);
+            registerListener();
             mAdapter.checkMasterButtonsVisibility();
         }
         if (mBinder != null) mBinder.enableNotifications(false);
@@ -312,7 +359,7 @@ public class MissionsFragment extends Fragment {
 
         if (mAdapter != null) {
             mForceUpdate = true;
-            mBinder.removeMissionEventListener(mAdapter);
+            unregisterListener();
             mAdapter.onPaused();
         }
 
