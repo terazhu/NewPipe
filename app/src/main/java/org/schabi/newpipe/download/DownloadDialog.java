@@ -229,10 +229,14 @@ public class DownloadDialog extends DialogFragment
                 final DownloadManagerBinder mgr = (DownloadManagerBinder) service;
 
                 mainStorageAudio = createChannelStorage(
+                        context,
+                        currentInfo,
                         Environment.DIRECTORY_MUSIC,
                         DownloadManager.TAG_AUDIO,
                         mgr.getMainStorageAudio());
                 mainStorageVideo = createChannelStorage(
+                        context,
+                        currentInfo,
                         Environment.DIRECTORY_MOVIES,
                         DownloadManager.TAG_VIDEO,
                         mgr.getMainStorageVideo());
@@ -251,7 +255,9 @@ public class DownloadDialog extends DialogFragment
         }, Context.BIND_AUTO_CREATE);
     }
 
-    private StoredDirectoryHelper createChannelStorage(
+    static StoredDirectoryHelper createChannelStorage(
+            @NonNull final Context context,
+            @NonNull final StreamInfo currentInfo,
             @NonNull final String mediaDirectory,
             @NonNull final String tag,
             @Nullable final StoredDirectoryHelper fallback) {
@@ -259,7 +265,7 @@ public class DownloadDialog extends DialogFragment
         final File root = appMediaDirectory == null ? context.getFilesDir() : appMediaDirectory;
         String channel = FilenameUtils.createFilename(context, currentInfo.getUploaderName());
         if (channel.isBlank()) {
-            channel = getString(R.string.offline_unknown_channel);
+            channel = context.getString(R.string.offline_unknown_channel);
         }
 
         if (fallback != null) {
@@ -577,8 +583,8 @@ public class DownloadDialog extends DialogFragment
                     new StoredDirectoryHelper(context, uri, tag);
             final String mediaDirectory = DownloadManager.TAG_AUDIO.equals(tag)
                     ? Environment.DIRECTORY_MUSIC : Environment.DIRECTORY_MOVIES;
-            final StoredDirectoryHelper mainStorage =
-                    createChannelStorage(mediaDirectory, tag, selectedStorage);
+            final StoredDirectoryHelper mainStorage = createChannelStorage(
+                    context, currentInfo, mediaDirectory, tag, selectedStorage);
             final SharedPreferences preferences =
                     PreferenceManager.getDefaultSharedPreferences(context);
             final SharedPreferences.Editor editor = preferences.edit().putString(key,
