@@ -435,6 +435,10 @@
     <string name="seek_duration_title">快进 / 快退的寻址定位时间间隔</string>
     <string name="clear_download_history">清空下载记录</string>
     <string name="delete_downloaded_files">删除下载文件</string>
+    <string name="downloads_selected_count">已选择 %d 项</string>
+    <string name="downloads_delete_selected_title">删除下载</string>
+    <string name="downloads_delete_selected_confirm">将删除 %d 个下载及其本地文件，此操作不可撤销。</string>
+    <string name="downloads_delete_selected_action">删除</string>
     <string name="permission_display_over_apps">授予在其他应用上层显示的权限</string>
     <string name="app_language_title">应用语言</string>
     <string name="systems_language">系统默认</string>

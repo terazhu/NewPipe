@@ -75,8 +75,10 @@ import java.net.URI;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 
 import io.reactivex.rxjava3.android.schedulers.AndroidSchedulers;
@@ -119,6 +121,9 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
     private RecoverHelper mRecover;
     private final View mView;
     private final ArrayList<Mission> mHidden;
+    private final LinkedHashSet<Mission> mSelectedMissions = new LinkedHashSet<>();
+    private boolean mSelectionMode;
+    private SelectionListener mSelectionListener;
     private final TextView mDownloadSummary;
     private final IdentityHashMap<DownloadMission, SpeedSample> mSpeedSamples =
             new IdentityHashMap<>();
@@ -207,6 +212,21 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
 
         ViewHolderItem h = (ViewHolderItem) view;
         h.item = item;
+
+        final boolean selected = mSelectionMode && mSelectedMissions.contains(item.mission);
+        h.more.setVisibility(mSelectionMode ? View.GONE : View.VISIBLE);
+        if (mSelectionMode) {
+            h.selected.setVisibility(View.VISIBLE);
+            if (selected) {
+                h.selected.setBackgroundResource(R.drawable.bg_selected_check);
+                h.selected.setImageResource(R.drawable.ic_done);
+            } else {
+                h.selected.setBackgroundResource(R.drawable.bg_unselected_circle);
+                h.selected.setImageDrawable(null);
+            }
+        } else {
+            h.selected.setVisibility(View.GONE);
+        }
 
         Utility.FileType type = Utility.getFileType(item.mission.kind, item.mission.storage.getName());
 
@@ -694,11 +714,6 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
             applyChanges();
             checkMasterButtonsVisibility();
             return true;
-        } else if (id == R.id.delete_entry) {// just delete the entry
-            mDeleter.append(h.item.mission, false);
-            applyChanges();
-            checkMasterButtonsVisibility();
-            return true;
         } else if (id == R.id.md5 || id == R.id.sha1) {
             final StoredFileHelper storage = h.item.mission.storage;
             if (!storage.existsAsFile()) {
@@ -748,6 +763,7 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
         mIterator.start();
         DiffUtil.calculateDiff(mIterator, true).dispatchUpdatesTo(this);
         mIterator.end();
+        pruneSelection();
 
         checkEmptyMessageVisibility();
         if (mClear != null) mClear.setVisible(mIterator.hasFinishedMissions());
@@ -756,6 +772,7 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
     public void forceUpdate() {
         mIterator.start();
         mIterator.end();
+        pruneSelection();
 
         for (ViewHolderItem item : mPendingDownloadsItems) {
             item.resetSpeedMeasure();
@@ -764,6 +781,83 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
         notifyDataSetChanged();
         checkEmptyMessageVisibility();
         if (mClear != null) mClear.setVisible(mIterator.hasFinishedMissions());
+    }
+
+    public void setSelectionListener(final SelectionListener listener) {
+        mSelectionListener = listener;
+    }
+
+    public int getSelectedCount() {
+        return mSelectedMissions.size();
+    }
+
+    private void notifySelectionChanged() {
+        if (mSelectionListener != null) {
+            mSelectionListener.onSelectionChanged(mSelectedMissions.size());
+        }
+    }
+
+    private void enterSelectionMode(final Mission mission) {
+        mSelectionMode = true;
+        mSelectedMissions.add(mission);
+        notifySelectionChanged();
+        notifyDataSetChanged();
+    }
+
+    private void toggleSelection(final Mission mission) {
+        if (!mSelectedMissions.remove(mission)) {
+            mSelectedMissions.add(mission);
+        }
+        if (mSelectedMissions.isEmpty()) {
+            mSelectionMode = false;
+        }
+        notifySelectionChanged();
+        notifyDataSetChanged();
+    }
+
+    public void exitSelectionMode() {
+        if (!mSelectionMode && mSelectedMissions.isEmpty()) return;
+        mSelectionMode = false;
+        mSelectedMissions.clear();
+        notifySelectionChanged();
+        notifyDataSetChanged();
+    }
+
+    public void deleteSelectedMissions() {
+        if (mSelectedMissions.isEmpty()) return;
+
+        final ArrayList<Mission> missionsToDelete = new ArrayList<>(mSelectedMissions);
+        mSelectionMode = false;
+        mSelectedMissions.clear();
+
+        for (final Mission mission : missionsToDelete) {
+            mDownloadManager.deleteMission(mission, true);
+            if (mission instanceof FinishedMission) {
+                mContext.sendBroadcast(new Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE,
+                        mission.storage.getUri()));
+            }
+        }
+
+        notifySelectionChanged();
+        applyChanges();
+        checkMasterButtonsVisibility();
+    }
+
+    private void pruneSelection() {
+        if (mSelectedMissions.isEmpty()) return;
+
+        final HashSet<Mission> alive = new HashSet<>();
+        for (int i = 0; i < mIterator.getOldListSize(); i++) {
+            final Mission mission = mIterator.getItem(i).mission;
+            if (mission != null) alive.add(mission);
+        }
+
+        if (mSelectedMissions.retainAll(alive)) {
+            if (mSelectedMissions.isEmpty()) {
+                mSelectionMode = false;
+            }
+            notifySelectionChanged();
+        }
     }
 
     public void setLinear(boolean isLinear) {
@@ -912,6 +1006,9 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
         TextView date;
         ProgressDrawable progress;
 
+        ImageView more;
+        ImageView selected;
+
         PopupMenu popupMenu;
         MenuItem retry;
         MenuItem cancel;
@@ -939,8 +1036,16 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
             name.setSelected(true);
 
             ImageView button = itemView.findViewById(R.id.item_more);
+            more = button;
+            selected = itemView.findViewById(R.id.item_selected);
             popupMenu = buildPopup(button);
-            button.setOnClickListener(v -> showPopupMenu());
+            button.setOnClickListener(v -> {
+                if (mSelectionMode) {
+                    toggleSelection(item.mission);
+                } else {
+                    showPopupMenu();
+                }
+            });
 
             Menu menu = popupMenu.getMenu();
             retry = menu.findItem(R.id.retry);
@@ -957,13 +1062,20 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
             itemView.setHapticFeedbackEnabled(true);
 
             itemView.setOnClickListener(v -> {
-                if (item.mission instanceof FinishedMission)
+                if (mSelectionMode) {
+                    toggleSelection(item.mission);
+                } else if (item.mission instanceof FinishedMission) {
                     playOffline(item.mission);
+                }
             });
 
             itemView.setOnLongClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                showPopupMenu();
+                if (!mSelectionMode) {
+                    enterSelectionMode(item.mission);
+                } else {
+                    toggleSelection(item.mission);
+                }
                 return true;
             });
         }
@@ -1077,5 +1189,9 @@ public class MissionAdapter extends Adapter<ViewHolder> implements Handler.Callb
 
     public interface RecoverHelper {
         void tryRecover(DownloadMission mission);
+    }
+
+    public interface SelectionListener {
+        void onSelectionChanged(int selectedCount);
     }
 }

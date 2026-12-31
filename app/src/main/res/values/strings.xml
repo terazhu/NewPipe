@@ -666,6 +666,10 @@
     <string name="confirm_prompt">Do you want to clear your download history or delete all downloaded files?</string>
     <string name="delete_downloaded_files">Delete downloaded files</string>
     <string name="delete_downloaded_files_confirm">Erase all downloaded files from disk?</string>
+    <string name="downloads_selected_count">%d selected</string>
+    <string name="downloads_delete_selected_title">Delete downloads</string>
+    <string name="downloads_delete_selected_confirm">Delete %d downloads and their local files? This cannot be undone.</string>
+    <string name="downloads_delete_selected_action">Delete</string>
     <plurals name="deleted_downloads_toast">
         <item quantity="one">Deleted %1$s download</item>
         <item quantity="other">Deleted %1$s downloads</item>

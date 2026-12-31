@@ -15,6 +15,7 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResult;
@@ -59,6 +60,8 @@ public class MissionsFragment extends Fragment {
 
     private RecyclerView mList;
     private View mEmpty;
+    private View mSelectionBar;
+    private TextView mSelectionCount;
     private MissionAdapter mAdapter;
     private GridLayoutManager mGridManager;
     private LinearLayoutManager mLinearManager;
@@ -92,6 +95,7 @@ public class MissionsFragment extends Fragment {
             mAdapter = new MissionAdapter(mContext, mBinder.getDownloadManager(), mEmpty, getView());
 
             mAdapter.setRecover(MissionsFragment.this::recoverMission);
+            mAdapter.setSelectionListener(MissionsFragment.this::onSelectionChanged);
 
             setAdapterButtons();
 
@@ -120,6 +124,13 @@ public class MissionsFragment extends Fragment {
         // Views
         mEmpty = v.findViewById(R.id.list_empty_view);
         mList = v.findViewById(R.id.mission_recycler);
+        mSelectionBar = v.findViewById(R.id.selection_bar);
+        mSelectionCount = v.findViewById(R.id.selection_count);
+        v.findViewById(R.id.selection_close).setOnClickListener(view -> {
+            if (mAdapter != null) mAdapter.exitSelectionMode();
+        });
+        v.findViewById(R.id.selection_delete).setOnClickListener(view ->
+                showDeleteSelectedConfirm());
 
         // Init layouts managers
         mGridManager = new GridLayoutManager(getActivity(), SPAN_SIZE);
@@ -179,10 +190,37 @@ public class MissionsFragment extends Fragment {
         releaseService();
         mList = null;
         mEmpty = null;
+        mSelectionBar = null;
+        mSelectionCount = null;
         mSwitch = null;
         mClear = null;
         mStart = null;
         mPause = null;
+    }
+
+    private void onSelectionChanged(final int selectedCount) {
+        if (mSelectionBar == null || mSelectionCount == null) return;
+        if (selectedCount > 0) {
+            mSelectionCount.setText(getString(R.string.downloads_selected_count, selectedCount));
+            mSelectionBar.setVisibility(View.VISIBLE);
+        } else {
+            mSelectionBar.setVisibility(View.GONE);
+        }
+    }
+
+    private void showDeleteSelectedConfirm() {
+        if (mAdapter == null) return;
+        final int count = mAdapter.getSelectedCount();
+        if (count == 0) return;
+
+        new AlertDialog.Builder(mContext)
+                .setTitle(R.string.downloads_delete_selected_title)
+                .setMessage(getString(R.string.downloads_delete_selected_confirm, count))
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.downloads_delete_selected_action, (dialog, which) -> {
+                    if (mAdapter != null) mAdapter.deleteSelectedMissions();
+                })
+                .show();
     }
 
     @Override
